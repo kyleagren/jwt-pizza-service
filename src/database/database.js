@@ -111,22 +111,45 @@ class DB {
   async updateUser(userId, name, email, password) {
     const connection = await this.getConnection();
     try {
-      const params = [];
+      const sets = [];
+      const values = [];
       if (password) {
         const hashedPassword = await bcrypt.hash(password, 10);
-        params.push(`password='${hashedPassword}'`);
+        sets.push('password=?');
+        values.push(hashedPassword);
       }
       if (email) {
-        params.push(`email='${email}'`);
+        sets.push('email=?');
+        values.push(email);
       }
       if (name) {
-        params.push(`name='${name}'`);
+        sets.push('name=?');
+        values.push(name);
       }
-      if (params.length > 0) {
-        const query = `UPDATE user SET ${params.join(', ')} WHERE id=${userId}`;
-        await this.query(connection, query);
+      if (sets.length > 0) {
+        values.push(userId);
+        await this.query(
+          connection,
+          `UPDATE user SET ${sets.join(', ')} WHERE id=?`,
+          values,
+        );
       }
-      return this.getUser(email, password);
+
+      const userResult = await this.query(
+        connection,
+        `SELECT * FROM user WHERE id=?`,
+        [userId],
+      );
+      const user = userResult[0];
+      const roleResult = await this.query(
+        connection,
+        `SELECT * FROM userRole WHERE userId=?`,
+        [userId],
+      );
+      const roles = roleResult.map((r) => {
+        return { objectId: r.objectId || undefined, role: r.role };
+      });
+      return { ...user, roles, password: undefined };
     } finally {
       connection.end();
     }
@@ -262,15 +285,34 @@ class DB {
         [user.id, order.franchiseId, order.storeId],
       );
       const orderId = orderResult.insertId;
+      const items = [];
       for (const item of order.items) {
-        const menuId = await this.getID(connection, 'id', item.menuId, 'menu');
+        const menuRows = await this.query(
+          connection,
+          `SELECT id, description, price FROM menu WHERE id=?`,
+          [item.menuId],
+        );
+        if (menuRows.length === 0) {
+          throw new StatusCodeError(`unknown menu item ${item.menuId}`, 400);
+        }
+        const menuItem = menuRows[0];
         await this.query(
           connection,
           `INSERT INTO orderItem (orderId, menuId, description, price) VALUES (?, ?, ?, ?)`,
-          [orderId, menuId, item.description, item.price],
+          [orderId, menuItem.id, menuItem.description, menuItem.price],
         );
+        items.push({
+          menuId: menuItem.id,
+          description: menuItem.description,
+          price: menuItem.price,
+        });
       }
-      return { ...order, id: orderId };
+      return {
+        franchiseId: order.franchiseId,
+        storeId: order.storeId,
+        items,
+        id: orderId,
+      };
     } finally {
       connection.end();
     }
@@ -341,10 +383,14 @@ class DB {
   }
 
   async getFranchises(authUser, page = 0, limit = 10, nameFilter = '*') {
-    const connection = await this.getConnection();
-
+    page = Number(page);
+    limit = Number(limit);
+    if (!Number.isInteger(page) || page < 0) page = 0;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) limit = 10;
     const offset = page * limit;
-    nameFilter = nameFilter.replace(/\*/g, '%');
+    nameFilter = String(nameFilter).replace(/\*/g, '%');
+
+    const connection = await this.getConnection();
 
     try {
       let franchises = await this.query(
@@ -537,7 +583,7 @@ class DB {
         JSON.stringify({
           message: 'Error initializing database',
           exception: err.message,
-          connection: config.db.connection,
+          connection: { ...config.db.connection, password: '*****' },
         }),
       );
     }
