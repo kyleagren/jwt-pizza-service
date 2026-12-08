@@ -105,12 +105,22 @@ test('deleting a franchise calls the database', async () => {
     .set('Authorization', `Bearer ${adminToken}`)
     .send({ name: randomName(), admins: [] });
 
-  const franchiseRes = await request(app).delete(
-    `/api/franchise/${createdFranchiseRes.body.id}`,
-  );
+  const franchiseRes = await request(app)
+    .delete(`/api/franchise/${createdFranchiseRes.body.id}`)
+    .set('Authorization', `Bearer ${adminToken}`);
 
   expect(franchiseRes.status).toBe(200);
   expect(franchiseRes.body).toEqual({ message: 'franchise deleted' });
+});
+
+test('deleting a franchise requires an authenticated admin', async () => {
+  const unauthenticatedRes = await request(app).delete('/api/franchise/1');
+  expect(unauthenticatedRes.status).toBe(401);
+
+  const nonAdminRes = await request(app)
+    .delete('/api/franchise/1')
+    .set('Authorization', `Bearer ${testUserAuthToken}`);
+  expect(nonAdminRes.status).toBe(403);
 });
 
 async function createAdminToken() {
